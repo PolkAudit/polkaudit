@@ -63,3 +63,16 @@ class IndexerCursor(Base):
     historical_gaps = Column(JSON, nullable=True)
     coverage_complete = Column(Integer, nullable=False, default=0)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class HistoricalIslandBlock(Base):
+    """Explicit historical island heights; does not certify contiguous coverage."""
+
+    __tablename__ = "historical_island_blocks"
+
+    block_number = Column(BigInteger, primary_key=True, index=True)
+    block_hash = Column(String, nullable=False)
+    source = Column(String, nullable=False, server_default="island_ingest", default="island_ingest")
+    status = Column(String, nullable=False, server_default="ok", default="ok")
+    ingested_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+

@@ -207,52 +207,61 @@ async def test_prune_lock_key_postgres_representation(engine):
 
 @pytest.mark.asyncio
 async def test_prune_current_production_schema_preserves_cursor_gov_and_dlq(
-    session_maker, database_url
+    session_maker, engine, database_url
 ):
+    """Pre-i9 production shape: drop island table so prune reports islands_table=f."""
     await _seed_production_like_state(session_maker)
-    proc = _run_prune(database_url, retain=RETAIN)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    out = proc.stdout + proc.stderr
+    async with engine.begin() as conn:
+        await conn.execute(text("DROP TABLE IF EXISTS historical_island_blocks"))
+    try:
+        proc = _run_prune(database_url, retain=RETAIN)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        out = proc.stdout + proc.stderr
 
-    expected_deleted = CUTOFF - FWD_START  # 52
-    assert f"logical_coverage=[{FWD_START}..{FWD_TIP}]" in out
-    assert f"physical_retention_cutoff={CUTOFF}" in out
-    assert f"physical_min_retained={CUTOFF}" in out
-    assert "islands_table=f" in out
-    assert f"deleted_extrinsics={expected_deleted}" in out
-    assert f"deleted_blocks={expected_deleted}" in out
-    assert f"deleted_processed_blocks={expected_deleted}" in out
-    assert "dead_letter_queue=preserved" in out
-    assert "Running non-blocking VACUUM (ANALYZE)" in out
+        expected_deleted = CUTOFF - FWD_START  # 52
+        assert f"logical_coverage=[{FWD_START}..{FWD_TIP}]" in out
+        assert f"physical_retention_cutoff={CUTOFF}" in out
+        assert f"physical_min_retained={CUTOFF}" in out
+        assert "islands_table=f" in out
+        assert f"deleted_extrinsics={expected_deleted}" in out
+        assert f"deleted_blocks={expected_deleted}" in out
+        assert f"deleted_processed_blocks={expected_deleted}" in out
+        assert "dead_letter_queue=preserved" in out
+        assert "Running non-blocking VACUUM (ANALYZE)" in out
 
-    async with session_maker() as s:
-        assert await s.scalar(select(func.min(ProcessedBlock.block_number))) == CUTOFF
-        assert await s.scalar(select(func.max(ProcessedBlock.block_number))) == FWD_TIP
-        assert await s.scalar(select(func.count(ProcessedBlock.block_number))) == FWD_TIP - CUTOFF + 1
-        assert await s.scalar(select(func.count(Block.id))) == FWD_TIP - CUTOFF + 1
-        assert await s.scalar(select(func.count(Extrinsic.id))) == FWD_TIP - CUTOFF + 1
+        async with session_maker() as s:
+            assert await s.scalar(select(func.min(ProcessedBlock.block_number))) == CUTOFF
+            assert await s.scalar(select(func.max(ProcessedBlock.block_number))) == FWD_TIP
+            assert await s.scalar(select(func.count(ProcessedBlock.block_number))) == FWD_TIP - CUTOFF + 1
+            assert await s.scalar(select(func.count(Block.id))) == FWD_TIP - CUTOFF + 1
+            assert await s.scalar(select(func.count(Extrinsic.id))) == FWD_TIP - CUTOFF + 1
 
-        # Cursor coverage metadata untouched
-        cur = await s.get(IndexerCursor, 1)
-        assert cur.range_start == FWD_START
-        assert cur.contiguous_through == FWD_TIP
-        assert cur.historical_gaps == [
-            {"start": 1, "end": FWD_START - 1, "reason": "below_verified_range"}
-        ]
-        assert cur.coverage_complete == 0
+            # Cursor coverage metadata untouched
+            cur = await s.get(IndexerCursor, 1)
+            assert cur.range_start == FWD_START
+            assert cur.contiguous_through == FWD_TIP
+            assert cur.historical_gaps == [
+                {"start": 1, "end": FWD_START - 1, "reason": "below_verified_range"}
+            ]
+            assert cur.coverage_complete == 0
 
-        # Governance & DLQ untouched
-        assert await s.scalar(select(func.count(Proposal.id))) == 1
-        assert await s.scalar(select(func.count(Vote.id))) == 1
-        assert await s.scalar(select(func.count(TreasurySpend.id))) == 1
-        assert await s.scalar(select(func.count(DeadLetterQueue.id))) == 3
+            # Governance & DLQ untouched
+            assert await s.scalar(select(func.count(Proposal.id))) == 1
+            assert await s.scalar(select(func.count(Vote.id))) == 1
+            assert await s.scalar(select(func.count(TreasurySpend.id))) == 1
+            assert await s.scalar(select(func.count(DeadLetterQueue.id))) == 3
 
-    # Idempotent second run: 0 deleted, skips VACUUM
-    proc2 = _run_prune(database_url, retain=RETAIN)
-    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
-    out2 = proc2.stdout + proc2.stderr
-    assert "deleted_extrinsics=0 deleted_blocks=0 deleted_processed_blocks=0" in out2
-    assert "Skipping VACUUM (ANALYZE): 0 raw-block rows deleted." in out2
+        # Idempotent second run: 0 deleted, skips VACUUM
+        proc2 = _run_prune(database_url, retain=RETAIN)
+        assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+        out2 = proc2.stdout + proc2.stderr
+        assert "deleted_extrinsics=0 deleted_blocks=0 deleted_processed_blocks=0" in out2
+        assert "Skipping VACUUM (ANALYZE): 0 raw-block rows deleted." in out2
+    finally:
+        from src.models import HistoricalIslandBlock
+
+        async with engine.begin() as conn:
+            await conn.run_sync(HistoricalIslandBlock.__table__.create, checkfirst=True)
 
 
 @pytest.mark.asyncio
@@ -262,11 +271,12 @@ async def test_prune_future_island_schema_protects_island_blocks(
     await _seed_production_like_state(session_maker)
     island_heights = [26863938, 28040602]
 
+    # Table may already exist via HistoricalIslandBlock model (P0–8A); ensure present.
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 """
-                CREATE TABLE historical_island_blocks (
+                CREATE TABLE IF NOT EXISTS historical_island_blocks (
                     block_number BIGINT PRIMARY KEY,
                     block_hash VARCHAR NOT NULL,
                     source VARCHAR NOT NULL DEFAULT 'island_ingest',
@@ -294,7 +304,10 @@ async def test_prune_future_island_schema_protects_island_blocks(
                     )
                 )
                 await s.execute(
-                    text("INSERT INTO historical_island_blocks (block_number, block_hash) VALUES (:bn, :h)"),
+                    text(
+                        "INSERT INTO historical_island_blocks (block_number, block_hash, source, status) "
+                        "VALUES (:bn, :h, 'island_ingest', 'ok')"
+                    ),
                     {"bn": bn, "h": h},
                 )
             await s.commit()
