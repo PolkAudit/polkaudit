@@ -10,7 +10,7 @@
 
 ## 1. Integration branch and commit
 
-Recorded after local commit on `feat/p0-8a-island-on-p1a` (see git log in worktree). Base: `8a6eb94e44a51e1dd082dd948787aea739fa6734`.
+Local commit: `1f8c1cc8fbc5a784f4b1751ed30a7c87a7f2a4b3` on `feat/p0-8a-island-on-p1a`. Base: `8a6eb94e44a51e1dd082dd948787aea739fa6734`.
 
 Local reference commits preserved on primary repo `main` (`c6613ee`, `a810b54`) — used as reference only; prune script was **not** cherry-picked.
 
@@ -107,7 +107,7 @@ Offline fixture suite (`test_island_ingest`, `test_island_retention`) asserts:
 
 ## 9. Regression results
 
-Recorded locally in worktree after final suite run (indexer `tests/` including P1-A, island, retention, safety hotfix). See terminal evidence / commit message for exact pass counts.
+Indexer suite: **113 passed** (includes P1-A, island ingest, retention, safety hotfix). Migration DDL rehearsed on disposable PostgreSQL 16.15.
 
 Backend: migration DDL rehearsed; full FastAPI suite not required for island-only additive change beyond model registration.
 
