@@ -139,3 +139,20 @@ class DeadLetterQueue(Base):
     error_message = Column(String, nullable=False)
     retry_count = Column(Integer, default=0)
     last_attempt = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class HistoricalIslandBlock(Base):
+    """Non-contiguous historical island coverage — never implies forward cursor contiguity.
+
+    Forward indexing continues to use indexer_cursor alone. Rows here only record that an
+    explicitly requested historical height was ingested via the island job.
+    """
+
+    __tablename__ = "historical_island_blocks"
+
+    block_number = Column(BigInteger, primary_key=True, index=True)
+    block_hash = Column(String, nullable=False)
+    source = Column(String, nullable=False, server_default="island_ingest", default="island_ingest")
+    status = Column(String, nullable=False, server_default="ok", default="ok")
+    ingested_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
