@@ -27,6 +27,28 @@ class Settings(BaseSettings):
     # Fail the block (no ProcessedBlock) if System.Events cannot be fetched
     INDEXER_REQUIRE_EVENTS: bool = Field(True, env="INDEXER_REQUIRE_EVENTS")
 
+    # P1-A RPC, transaction, and storage controls (all safe single-block sequential defaults)
+    INDEXER_FETCH_CONCURRENCY: int = Field(1, env="INDEXER_FETCH_CONCURRENCY")
+    INDEXER_COMMIT_BATCH_SIZE: int = Field(1, env="INDEXER_COMMIT_BATCH_SIZE")
+    INDEXER_FINALIZED_HEAD_TTL_SECONDS: float = Field(
+        30.0, env="INDEXER_FINALIZED_HEAD_TTL_SECONDS"
+    )
+    INDEXER_USE_DIRECT_RPC: bool = Field(True, env="INDEXER_USE_DIRECT_RPC")
+    INDEXER_RUNTIME_VERIFY_INTERVAL: int = Field(
+        500, env="INDEXER_RUNTIME_VERIFY_INTERVAL"
+    )
+    INDEXER_MAX_CACHED_RUNTIMES: int = Field(
+        1, env="INDEXER_MAX_CACHED_RUNTIMES"
+    )
+    INDEXER_SUMMARIZE_PARAINHERENT: bool = Field(
+        True, env="INDEXER_SUMMARIZE_PARAINHERENT"
+    )
+    INDEXER_RPC_TIMEOUT_SECONDS: float = Field(30.0, env="INDEXER_RPC_TIMEOUT_SECONDS")
+
+    # PostgreSQL connection pool sizing (sized for 1.6 GiB RAM host)
+    DB_POOL_SIZE: int = Field(3, env="DB_POOL_SIZE")
+    DB_MAX_OVERFLOW: int = Field(2, env="DB_MAX_OVERFLOW")
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
