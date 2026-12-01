@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import structlog
 from substrateinterface import SubstrateInterface
 from .config import settings
@@ -11,6 +14,10 @@ from .models import Proposal, Vote, TreasurySpend, Extrinsic
 
 
 logger = structlog.get_logger()
+
+# Target high-volume consensus inherent whose raw parachain candidate payload
+# carries zero governance/treasury data (~142 KB/block on Polkadot Relay Chain).
+PARAINHERENT_SUMMARY_TARGET = ("ParaInherent", "enter")
 
 # Polkadot OpenGov + legacy governance calls we index
 GOVERNANCE_PROPOSAL_CALLS = {
@@ -94,6 +101,104 @@ def call_args_to_dict(call: dict) -> dict:
     return result
 
 
+def canonical_args_bytes(args: dict) -> bytes:
+    """Canonical UTF-8 JSON bytes for deterministic args SHA-256 computation.
+
+    Specification: sorted object keys, no insignificant whitespace
+    (separators=(",", ":")), UTF-8 encoded without ASCII escaping.
+    """
+    return json.dumps(
+        args,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    ).encode("utf-8")
+
+
+def raw_extrinsic_bytes_from_hex(raw_extrinsic_hex: str | None) -> bytes | None:
+    """Decode a 0x-prefixed hex extrinsic string into raw SCALE bytes if valid."""
+    if not isinstance(raw_extrinsic_hex, str):
+        return None
+    hex_body = raw_extrinsic_hex[2:] if raw_extrinsic_hex.startswith("0x") else raw_extrinsic_hex
+    if not hex_body or len(hex_body) % 2 != 0:
+        return None
+    try:
+        return bytes.fromhex(hex_body)
+    except ValueError:
+        return None
+
+
+def summarize_parainherent_args(
+    args: dict,
+    *,
+    raw_extrinsic_hex: str | None = None,
+) -> dict:
+    """Build a compact, independently verifiable D1 summary for ParaInherent.enter.
+
+    Independent on-chain verification procedure:
+      1. Fetch `chain_getBlock(block_hash)` and take `block.extrinsics[extrinsic_index]`.
+      2. Hex-decode `ext_hex` (stripping leading `0x`) and compute SHA-256:
+         must equal `summary["raw_extrinsic_sha256"]` (and byte length equals
+         `summary["raw_extrinsic_bytes"]`).
+      3. Decode the extrinsic with the block's parent-hash runtime metadata,
+         extract `call_args_to_dict(call)`, serialize with sorted keys and
+         `separators=(",", ":")` UTF-8, and compute SHA-256:
+         must equal `summary["args_sha256"]`.
+    """
+    args_bytes = canonical_args_bytes(args)
+    args_sha256 = hashlib.sha256(args_bytes).hexdigest()
+
+    raw_bytes = raw_extrinsic_bytes_from_hex(raw_extrinsic_hex)
+    raw_sha256 = hashlib.sha256(raw_bytes).hexdigest() if raw_bytes is not None else None
+
+    data = args.get("data") if isinstance(args, dict) else None
+    bitfields_count = len(data.get("bitfields") or []) if isinstance(data, dict) else 0
+    backed_candidates_count = (
+        len(data.get("backed_candidates") or []) if isinstance(data, dict) else 0
+    )
+    disputes_count = len(data.get("disputes") or []) if isinstance(data, dict) else 0
+
+    return {
+        "_summarized": True,
+        "schema_version": 1,
+        "reason": "parachain_inherent",
+        "args_sha256": args_sha256,
+        "args_json_bytes": len(args_bytes),
+        "raw_extrinsic_sha256": raw_sha256,
+        "raw_extrinsic_bytes": len(raw_bytes) if raw_bytes is not None else None,
+        "bitfields_count": bitfields_count,
+        "backed_candidates_count": backed_candidates_count,
+        "disputes_count": disputes_count,
+    }
+
+
+def verify_parainherent_summary(
+    summary: dict,
+    *,
+    raw_extrinsic_hex: str | None = None,
+    decoded_args: dict | None = None,
+) -> bool:
+    """Independently verify a stored D1 summary against raw chain hex and/or decoded args."""
+    if not isinstance(summary, dict) or summary.get("_summarized") is not True:
+        return False
+    if raw_extrinsic_hex is not None:
+        raw_bytes = raw_extrinsic_bytes_from_hex(raw_extrinsic_hex)
+        if raw_bytes is None:
+            return False
+        if summary.get("raw_extrinsic_sha256") != hashlib.sha256(raw_bytes).hexdigest():
+            return False
+        if summary.get("raw_extrinsic_bytes") != len(raw_bytes):
+            return False
+    if decoded_args is not None:
+        args_bytes = canonical_args_bytes(decoded_args)
+        if summary.get("args_sha256") != hashlib.sha256(args_bytes).hexdigest():
+            return False
+        if summary.get("args_json_bytes") != len(args_bytes):
+            return False
+    return True
+
+
 def extrinsic_hash(extrinsic_value: dict, block_number: int, index: int) -> str:
     if extrinsic_value.get("extrinsic_hash"):
         return str(extrinsic_value["extrinsic_hash"])
@@ -159,6 +264,10 @@ def _extract_nested_calls(call: dict) -> list[dict]:
     return [call]
 
 
+def _is_full_chain_hash(value: str | None) -> bool:
+    return isinstance(value, str) and len(value) == 66 and value.startswith("0x")
+
+
 class ChainParser:
     """Decodes block extrinsics (+ optional events) into governance records."""
 
@@ -183,6 +292,10 @@ class ChainParser:
         events: list | None = None,
         block_hash: str | None = None,
         chain_id: str = DEFAULT_CHAIN_ID,
+        *,
+        runtime_bundle=None,
+        summarize_parainherent: bool | None = None,
+        strict_decode: bool = False,
     ) -> dict:
         """
         Decode extrinsics and extract:
@@ -192,22 +305,49 @@ class ChainParser:
         - All decoded extrinsics (audit trail)
         Optionally merge confirmed governance from system events.
 
-        block_hash is required for chain-derived event_key identity. When omitted
-        (legacy unit tests), a synthetic hash `0xblock{number}` is used so keys
-        remain deterministic offline.
+        When `runtime_bundle` is supplied (P1-A direct path), extrinsics are
+        decoded against that exact block's parent-hash metadata with zero RPCs.
+        When omitted on a live SubstrateInterface, explicit `block_hash` is
+        forwarded so historical blocks are never decoded against head metadata.
         """
         results = empty_parse_result()
         bhash = block_hash or f"0xblock{int(block_number)}"
+        use_summary = (
+            settings.INDEXER_SUMMARIZE_PARAINHERENT
+            if summarize_parainherent is None
+            else bool(summarize_parainherent)
+        )
 
         for idx, ext_hex in enumerate(extrinsics):
             try:
-                extrinsic = self.substrate.decode_scale(
-                    "Extrinsic", ext_hex, return_scale_obj=True
-                )
+                if runtime_bundle is not None:
+                    extrinsic = runtime_bundle.decode_extrinsic(ext_hex)
+                elif isinstance(self._substrate, SubstrateInterface) and _is_full_chain_hash(
+                    block_hash
+                ):
+                    extrinsic = self.substrate.decode_scale(
+                        "Extrinsic",
+                        ext_hex,
+                        block_hash=block_hash,
+                        return_scale_obj=True,
+                    )
+                else:
+                    extrinsic = self.substrate.decode_scale(
+                        "Extrinsic", ext_hex, return_scale_obj=True
+                    )
                 self._process_decoded_extrinsic(
-                    results, block_number, idx, extrinsic.value, bhash, chain_id
+                    results,
+                    block_number,
+                    idx,
+                    extrinsic.value,
+                    bhash,
+                    chain_id,
+                    raw_extrinsic_hex=ext_hex if isinstance(ext_hex, str) else None,
+                    summarize_parainherent=use_summary,
                 )
             except Exception as exc:
+                if strict_decode:
+                    raise
                 logger.debug(
                     "Failed to decode extrinsic",
                     block_number=block_number,
@@ -228,6 +368,9 @@ class ChainParser:
         extrinsic_value: dict,
         block_hash: str,
         chain_id: str,
+        *,
+        raw_extrinsic_hex: str | None = None,
+        summarize_parainherent: bool = False,
     ) -> None:
         call = extrinsic_value.get("call") or {}
         call_module = call.get("call_module", "Unknown")
@@ -243,6 +386,16 @@ class ChainParser:
             chain_id=chain_id,
         )
 
+        stored_args = args or None
+        if (
+            summarize_parainherent
+            and (call_module, call_function) == PARAINHERENT_SUMMARY_TARGET
+            and args
+        ):
+            stored_args = summarize_parainherent_args(
+                args, raw_extrinsic_hex=raw_extrinsic_hex
+            )
+
         results["extrinsics"].append(
             Extrinsic(
                 block_number=block_number,
@@ -252,7 +405,7 @@ class ChainParser:
                 module=call_module,
                 call=call_function,
                 signer=signer,
-                args=args or None,
+                args=stored_args,
                 success="True",
             )
         )
