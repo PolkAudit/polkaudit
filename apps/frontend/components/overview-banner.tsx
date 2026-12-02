@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 const STORAGE_KEY = 'polkaudit_overview_banner_dismissed'
 
 const MESSAGE =
-  'Live Polkadot indexing · Data from finalized blocks · Built for governance transparency'
+  'Live Polkadot indexing · Finalized blocks in indexed ranges and historical islands · Not full-chain coverage until catch-up completes'
 
 export function OverviewBanner() {
   const [show, setShow] = useState<boolean | null>(null)

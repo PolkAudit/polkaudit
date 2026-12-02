@@ -13,7 +13,7 @@ export default function UseCases() {
       icon: CheckCircle,
       title: 'Grantee Accountability',
       description:
-        'Track grant disbursements, milestones, and spending verification with auditable records.',
+        'Track grant approvals, milestones, and spending verification with auditable on-chain records.',
     },
     {
       icon: Search,

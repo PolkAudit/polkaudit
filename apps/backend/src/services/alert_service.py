@@ -74,11 +74,13 @@ class AlertService:
                 return
 
             from src.money import format_alert_amount, from_spend_row
+            from src.treasury_semantics import alert_relation_phrase, classify_spend
 
             amt = from_spend_row(spend)
+            kind, label = classify_spend(spend)
             message = (
-                f"Treasury Spend Alert: {format_alert_amount(spend)} "
-                f"paid to {spend.beneficiary} at block {spend.block_number}"
+                f"Treasury {label} Alert: {format_alert_amount(spend)} "
+                f"{alert_relation_phrase(kind)} {spend.beneficiary} at block {spend.block_number}"
             )
             success = await self.notification_service.send_notification(channel, f"Alert: {rule.name}", message)
 

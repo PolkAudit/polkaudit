@@ -56,9 +56,16 @@ export default async function OverviewPage() {
     },
     {
       icon: PiggyBank,
-      label: 'Treasury Spend',
+      label: 'Treasury events',
       value: stats.total_treasury_spend,
-      subtitle: 'Sum of spend values (planck)',
+      subtitle:
+        stats.treasury_aggregation === 'mixed_refused' ||
+        stats.total_treasury_spend === 'mixed_assets'
+          ? 'Mixed assets — see Treasury page'
+          : stats.treasury_aggregation === 'single_asset_unresolved' ||
+              stats.treasury_aggregation?.includes('unresolved')
+            ? 'Raw units (asset unresolved; not DOT planck)'
+            : 'Indexed approvals/disbursements (raw sum)',
     },
     {
       icon: Clock,

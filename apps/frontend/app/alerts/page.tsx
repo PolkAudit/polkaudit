@@ -251,7 +251,7 @@ export default function AlertsPage() {
                 <Input
                   value={threshold}
                   onChange={(e) => setThreshold(e.target.value)}
-                  placeholder="Threshold (planck string)"
+                  placeholder="Threshold (raw amount string)"
                 />
                 <select
                   className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm"

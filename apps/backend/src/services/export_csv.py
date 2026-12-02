@@ -68,13 +68,19 @@ async def build_treasury_csv(db: AsyncSession, limit: int = 5000) -> str:
             "decimals",
             "amount_display",
             "display_status",
+            "event_key",
+            "event_kind",
+            "lifecycle_label",
         ]
     )
+    from src.treasury_semantics import classify_spend
+
     result = await db.execute(
         select(TreasurySpend).order_by(TreasurySpend.block_number.desc()).limit(limit)
     )
     for spend in result.scalars().all():
         amt = from_spend_row(spend)
+        kind, label = classify_spend(spend)
         writer.writerow(
             [
                 spend.id,
@@ -87,6 +93,9 @@ async def build_treasury_csv(db: AsyncSession, limit: int = 5000) -> str:
                 "" if amt.decimals is None else amt.decimals,
                 amt.amount_display or "",
                 amt.display_status,
+                getattr(spend, "event_key", None) or "",
+                kind,
+                label,
             ]
         )
     return buf.getvalue()

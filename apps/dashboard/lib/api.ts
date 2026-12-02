@@ -90,6 +90,15 @@ export interface TreasurySpend {
     block_number: number;
     beneficiary: string;
     value: string;
+    source_chain?: string | null;
+    asset_id?: string | null;
+    asset_symbol?: string | null;
+    decimals?: number | null;
+    amount_display?: string | null;
+    display_status?: string | null;
+    event_key?: string | null;
+    event_kind?: string | null;
+    lifecycle_label?: string | null;
 }
 
 export const api = {

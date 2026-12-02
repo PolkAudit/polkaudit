@@ -52,15 +52,20 @@ class ActivityService:
                 select(TreasurySpend).order_by(desc(TreasurySpend.block_number)).limit(limit)
             )
         ).scalars().all()
+        from src.money import format_alert_amount
+        from src.treasury_semantics import classify_spend
+
         for s in spends:
+            kind, label = classify_spend(s)
+            amount = format_alert_amount(s)
             items.append(
                 ActivityItem(
                     type="treasury",
-                    title="Treasury spend",
-                    subtitle=f"{s.value} → {s.beneficiary[:12]}…",
+                    title=f"Treasury {label.lower()}",
+                    subtitle=f"{amount} → {s.beneficiary[:12]}…",
                     block_number=int(s.block_number),
                     href="/treasury",
-                    status=None,
+                    status=kind,
                 )
             )
 

@@ -13,7 +13,7 @@ export default function Features() {
       icon: BarChart3,
       title: 'Governance & Treasury Extraction',
       description:
-        'Automatically extract and structure governance votes, treasury proposals, and spending activity.',
+        'Automatically extract and structure governance votes, treasury proposals, approvals, and disbursements when evidenced on-chain.',
     },
     {
       icon: BarChart3,

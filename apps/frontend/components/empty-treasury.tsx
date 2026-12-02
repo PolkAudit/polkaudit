@@ -10,9 +10,9 @@ export function EmptyTreasury({ compact = false }: EmptyTreasuryProps) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-center">
         <Calendar className="h-8 w-8 text-muted-foreground/40 mb-2" />
-        <h3 className="text-xs font-medium text-foreground">No treasury spends</h3>
+        <h3 className="text-xs font-medium text-foreground">No treasury events</h3>
         <p className="text-xs text-muted-foreground max-w-xs">
-          Treasury disbursements will appear as they are indexed from the blockchain.
+          Indexed treasury approvals and disbursements will appear as matching events are ingested.
         </p>
       </div>
     )
@@ -25,10 +25,11 @@ export function EmptyTreasury({ compact = false }: EmptyTreasuryProps) {
           <Calendar className="h-6 w-6 text-muted-foreground/50" />
         </div>
         <h3 className="text-sm font-medium text-foreground mb-2">
-          No treasury spends indexed in this range
+          No treasury events indexed in this range
         </h3>
         <p className="text-sm text-muted-foreground max-w-sm">
-          Treasury disbursements will appear here as they are indexed from the blockchain.
+          Approvals authorize spends; disbursements appear only when Awarded/Paid evidence is indexed.
+          Unindexed historical periods will not appear here.
         </p>
       </div>
     </Card>

@@ -190,7 +190,7 @@ export default function AlertsPage() {
           <>
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">
-                Notify your team when treasury spends cross a threshold.
+                Notify your team when indexed treasury events cross a threshold.
               </p>
               <Button variant="outline" size="sm" onClick={trigger} disabled={busy}>
                 Run check now
@@ -242,7 +242,7 @@ export default function AlertsPage() {
                 <Input
                   value={threshold}
                   onChange={(e) => setThreshold(e.target.value)}
-                  placeholder="Threshold (planck string)"
+                  placeholder="Threshold (raw amount string)"
                 />
                 <select
                   className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm"

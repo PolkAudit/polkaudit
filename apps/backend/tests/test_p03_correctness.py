@@ -166,7 +166,10 @@ async def test_07_csv_export_correctness(session_maker):
                 decimals=6,
                 amount_display="795500",
                 display_status="resolved",
-                event_key="t1",
+                event_key=(
+                    "polkadot/0xfa153a7c465c12e241d804ffc52af1e82be6b83d177e4bbbf3d578ec05a03801/"
+                    "28040602:e:0:Treasury.AssetSpendApproved"
+                ),
             )
         )
         session.add(
@@ -199,6 +202,12 @@ async def test_07_csv_export_correctness(session_maker):
         assert "amount_raw" in tcsv
         assert "USDC" in tcsv
         assert "795500" in tcsv
+        assert "event_kind" in tcsv
+        assert "approval" in tcsv
+        assert "Approval" in tcsv
+        data_row = tcsv.strip().split("\n")[1].lower()
+        assert "approval" in data_row
+        assert ",disbursement," not in f",{data_row},"
         pcs = await build_proposals_csv(session)
         # one canonical row for index 7
         assert pcs.count("\n") == 2  # header + 1
@@ -259,10 +268,15 @@ def test_09_api_compatibility_proposal_response():
         decimals = 10
         amount_display = "0.0000000001"
         display_status = "resolved"
+        event_key = (
+            "polkadot/0xabc/28040602:e:0:Treasury.AssetSpendApproved"
+        )
 
     tr = TreasurySpendResponse.model_validate(T(), from_attributes=True)
     assert tr.value == "1"
     assert tr.asset_symbol == "DOT"
+    assert tr.event_kind == "approval"
+    assert tr.lifecycle_label == "Approval"
 
     # StatsOverview still accepts legacy-style construction with new defaults
     s = StatsOverview(
