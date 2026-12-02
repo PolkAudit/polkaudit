@@ -77,14 +77,19 @@ App processes run as a dedicated **`polkaudit`** Linux user created by `setup-sa
 
 ### What the workflow does
 
-1. **Build** `apps/frontend` + `apps/console` (standalone) on `ubuntu-latest`  
-2. Upload tarballs as artifacts  
-3. **SCP** to `/tmp/polkaudit-artifacts/` on SAS  
-4. Run `remote-deploy.sh`: git sync → pip → alembic → unpack UIs → restart API/indexer/frontend/console  
+1. **Classify** the changed-file set (`deploy/alibaba/classify_release.py`) — fail closed on unknown paths  
+2. **Build** `apps/frontend` + `apps/console` (standalone) on `ubuntu-latest`  
+3. Upload tarballs + classification artifact  
+4. **SCP** to `/tmp/polkaudit-artifacts/` on SAS  
+5. Run `remote-deploy.sh` with explicit `DEPLOY_MODE`:
+   - **product** — backend/UI only; **never** restarts `polkaudit-indexer`; **never** runs Alembic  
+   - **platform** — stop indexer → wait WriterLock release → pip + `alembic upgrade` → start indexer + restart product services  
 
-Triggers: push to `main` touching backend/indexer/frontend/console/deploy/alibaba, or **workflow_dispatch**.
+`workflow_dispatch` accepts `deploy_mode=auto|product|platform`. A requested **product** release that includes indexer/migrations/shared deps/infra **fails** (does not fall back to platform).
 
-Landing deploys separately via Vercel (connected to `apps/landing`).
+Triggers: push to `main` touching backend/indexer/frontend/console/dashboard/landing/deploy/alibaba, or **workflow_dispatch**.
+
+Landing deploys separately via Vercel (connected to `apps/landing`). See `docs/analysis/DESIGN-A-PRODUCT-ONLY-DEPLOYMENT.md`.
 
 ---
 

@@ -1,11 +1,15 @@
-# Deploy API + indexer + dashboard + console to Alibaba SAS.
+# Deploy to Alibaba SAS with explicit PRODUCT vs PLATFORM isolation.
 # Landing stays on Vercel (polkaudit.xyz) — not deployed to SAS.
 #
 # One-time on SAS: docs/ALIBABA_SAS_DEPLOY.md → setup-sas.sh
 #
 # Required secrets: SAS_HOST, SAS_USER, SAS_SSH_KEY
-#   SAS_USER is often "root" on Alibaba SAS (root-only SSH). App processes still run as "polkaudit".
 # Optional: SAS_PORT, SAS_BRANCH, NEXT_PUBLIC_API_KEY, NEXT_PUBLIC_API_URL
+#
+# Modes:
+#   auto (push) — classify_release.py selects product|platform or fail-closed
+#   product / platform (workflow_dispatch) — requested mode; PRODUCT never
+#     silently upgrades to PLATFORM on rejection
 
 name: Deploy Alibaba SAS
 
@@ -17,21 +21,114 @@ on:
       - 'apps/indexer/**'
       - 'apps/frontend/**'
       - 'apps/console/**'
+      - 'apps/dashboard/**'
+      - 'apps/landing/**'
       - 'deploy/alibaba/**'
       - '.github/workflows/deploy-alibaba-sas.yml'
   workflow_dispatch:
+    inputs:
+      deploy_mode:
+        description: 'Deployment mode (product never falls back to platform)'
+        required: true
+        type: choice
+        options:
+          - auto
+          - product
+          - platform
+      ref:
+        description: 'Git ref to deploy (default: current branch/sha)'
+        required: false
+        type: string
 
 concurrency:
   group: deploy-alibaba-sas
   cancel-in-progress: false
 
 jobs:
+  classify:
+    name: Classify release mode (fail closed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      deploy_mode: ${{ steps.classify.outputs.deploy_mode }}
+      landing_requires_vercel: ${{ steps.classify.outputs.landing_requires_vercel }}
+      services: ${{ steps.classify.outputs.services }}
+      head_sha: ${{ steps.classify.outputs.head_sha }}
+      base_sha: ${{ steps.classify.outputs.base_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.ref || github.sha }}
+
+      - name: Resolve base/head and changed files
+        id: diff
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BASE_SHA="${{ github.event.before }}"
+            if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              BASE_SHA="$(git rev-parse HEAD~1)"
+            fi
+          else
+            BASE_SHA="$(git merge-base origin/main HEAD 2>/dev/null || git rev-parse HEAD~1)"
+          fi
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > /tmp/changed_files.txt
+          echo "Changed files:"
+          cat /tmp/changed_files.txt
+
+      - name: Classify
+        id: classify
+        run: |
+          set -euo pipefail
+          REQ="${{ github.event.inputs.deploy_mode || 'auto' }}"
+          python3 deploy/alibaba/classify_release.py \
+            --files-from /tmp/changed_files.txt \
+            --requested-mode "$REQ" \
+            --base-sha "${{ steps.diff.outputs.base_sha }}" \
+            --head-sha "${{ steps.diff.outputs.head_sha }}" \
+            --json-out /tmp/classification.json
+          MODE=$(python3 -c 'import json; print(json.load(open("/tmp/classification.json"))["mode"])')
+          OK=$(python3 -c 'import json; print(json.load(open("/tmp/classification.json"))["ok_for_requested"])')
+          LANDING=$(python3 -c 'import json; print(str(json.load(open("/tmp/classification.json"))["landing_requires_vercel"]).lower())')
+          SERVICES=$(python3 -c 'import json; print(",".join(json.load(open("/tmp/classification.json"))["services"]))')
+          if [ "$OK" != "True" ] || [ "$MODE" = "reject" ]; then
+            echo "::error::Release classification rejected (fail closed). See classification.json"
+            cat /tmp/classification.json
+            exit 1
+          fi
+          # Explicit product request must remain product — never switch.
+          if [ "$REQ" = "product" ] && [ "$MODE" != "product" ]; then
+            echo "::error::Requested PRODUCT but classified as $MODE — fail closed"
+            exit 1
+          fi
+          echo "deploy_mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "landing_requires_vercel=$LANDING" >> "$GITHUB_OUTPUT"
+          echo "services=$SERVICES" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${{ steps.diff.outputs.head_sha }}" >> "$GITHUB_OUTPUT"
+          echo "base_sha=${{ steps.diff.outputs.base_sha }}" >> "$GITHUB_OUTPUT"
+          mkdir -p artifacts
+          cp /tmp/classification.json artifacts/classification.json
+          cp /tmp/changed_files.txt artifacts/changed_files.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-classification
+          path: artifacts/*
+          retention-days: 30
+
   build-ui:
     name: Build dashboard + console (standalone)
+    needs: classify
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.classify.outputs.head_sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -78,10 +175,10 @@ jobs:
           retention-days: 3
 
   deploy:
-    name: SSH deploy (API + indexer + dashboard + console)
-    needs: build-ui
+    name: SSH deploy (${{ needs.classify.outputs.deploy_mode }})
+    needs: [classify, build-ui]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Check required secrets
         env:
@@ -89,7 +186,6 @@ jobs:
           SAS_USER: ${{ secrets.SAS_USER }}
           SAS_SSH_KEY: ${{ secrets.SAS_SSH_KEY }}
         run: |
-          # Trim accidental whitespace/newlines from pasted secrets
           SAS_HOST="$(echo -n "$SAS_HOST" | tr -d '[:space:]')"
           SAS_USER="$(echo -n "$SAS_USER" | tr -d '[:space:]')"
           for v in SAS_HOST SAS_USER SAS_SSH_KEY; do
@@ -99,11 +195,19 @@ jobs:
             fi
           done
           echo "SAS_HOST length=$(echo -n "$SAS_HOST" | wc -c) SAS_USER=$SAS_USER"
+          echo "DEPLOY_MODE=${{ needs.classify.outputs.deploy_mode }}"
+          echo "SERVICES=${{ needs.classify.outputs.services }}"
+          echo "LANDING_VERCEL=${{ needs.classify.outputs.landing_requires_vercel }}"
 
       - uses: actions/download-artifact@v4
         with:
           name: next-standalone
           path: artifacts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-classification
+          path: classification
 
       - name: Configure SSH
         env:
@@ -114,7 +218,6 @@ jobs:
           SAS_HOST="$(echo -n "$SAS_HOST" | tr -d '[:space:]')"
           PORT="$(echo -n "${SAS_PORT:-22}" | tr -d '[:space:]')"
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          # Normalize PEM: strip CR, ensure trailing newline
           printf '%s\n' "$SAS_SSH_KEY" | tr -d '\r' > ~/.ssh/sas_key
           chmod 600 ~/.ssh/sas_key
           ssh-keyscan -p "$PORT" -H "$SAS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
@@ -125,7 +228,10 @@ jobs:
           SAS_USER: ${{ secrets.SAS_USER }}
           SAS_PORT: ${{ secrets.SAS_PORT }}
           SAS_BRANCH: ${{ secrets.SAS_BRANCH }}
+          DEPLOY_MODE: ${{ needs.classify.outputs.deploy_mode }}
+          TARGET_SHA: ${{ needs.classify.outputs.head_sha }}
         run: |
+          set -euo pipefail
           SAS_HOST="$(echo -n "$SAS_HOST" | tr -d '[:space:]')"
           SAS_USER="$(echo -n "$SAS_USER" | tr -d '[:space:]')"
           PORT="$(echo -n "${SAS_PORT:-22}" | tr -d '[:space:]')"
@@ -135,8 +241,13 @@ jobs:
 
           "${SSH[@]}" "${SAS_USER}@${SAS_HOST}" 'mkdir -p /tmp/polkaudit-artifacts'
           "${SCP[@]}" artifacts/frontend.tar.gz artifacts/console.tar.gz \
+            classification/classification.json \
             "${SAS_USER}@${SAS_HOST}:/tmp/polkaudit-artifacts/"
 
-          # SAS_USER is SSH login (often root). Apps run as polkaudit on the server.
           "${SSH[@]}" "${SAS_USER}@${SAS_HOST}" \
-            "BRANCH='${BRANCH}' RUN_USER=polkaudit ARTIFACT_DIR=/tmp/polkaudit-artifacts bash /opt/polkaudit/deploy/alibaba/remote-deploy.sh"
+            "DEPLOY_MODE='${DEPLOY_MODE}' BRANCH='${BRANCH}' TARGET_SHA='${TARGET_SHA}' RUN_USER=polkaudit ARTIFACT_DIR=/tmp/polkaudit-artifacts CLASSIFICATION_JSON=/tmp/polkaudit-artifacts/classification.json bash /opt/polkaudit/deploy/alibaba/remote-deploy.sh"
+
+      - name: Landing note
+        if: needs.classify.outputs.landing_requires_vercel == 'true'
+        run: |
+          echo "::warning::Classification includes apps/landing/** — deploy landing separately on Vercel. SAS PRODUCT/PLATFORM paths do not publish polkaudit.xyz."
