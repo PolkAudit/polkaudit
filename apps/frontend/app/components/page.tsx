@@ -115,9 +115,9 @@ export default function ComponentsPage() {
             />
             <KPICard
               icon={PiggyBank}
-              label="Treasury Spend"
+              label="Treasury events"
               value="0"
-              subtitle="Total value spent"
+              subtitle="Indexed approvals and disbursements"
               trend={{ direction: 'down', value: '-2.5% vs week' }}
             />
             <KPICard

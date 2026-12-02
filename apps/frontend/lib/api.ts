@@ -98,6 +98,16 @@ export interface StatsOverview {
   total_proposals: number;
   total_votes: number;
   total_treasury_spend: string;
+  treasury_aggregation?: string;
+  treasury_by_asset?: Array<{
+    source_chain: string;
+    asset_id: string;
+    asset_symbol?: string | null;
+    decimals?: number | null;
+    amount_raw_sum: string;
+    amount_display_sum?: string | null;
+    display_status: string;
+  }>;
   total_blocks_indexed: number;
   total_extrinsics: number;
   last_indexed_block: number;
@@ -130,6 +140,15 @@ export interface TreasurySpend {
   block_number: number;
   beneficiary: string;
   value: string;
+  source_chain?: string | null;
+  asset_id?: string | null;
+  asset_symbol?: string | null;
+  decimals?: number | null;
+  amount_display?: string | null;
+  display_status?: string | null;
+  event_key?: string | null;
+  event_kind?: string | null;
+  lifecycle_label?: string | null;
 }
 
 export interface ActivityItem {

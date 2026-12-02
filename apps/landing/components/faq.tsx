@@ -18,7 +18,15 @@ export default function FAQ() {
     },
     {
       q: 'Is the data real-time?',
-      a: 'We index finalized blocks within seconds of finalization. Finalized means irreversible on the Polkadot relay chain, ensuring data integrity for audit purposes.',
+      a: 'We index finalized Polkadot blocks as the forward indexer catches up. Freshness follows the indexer tip; during catch-up, lag can be larger. Finalized means irreversible on the relay chain.',
+    },
+    {
+      q: 'Does PolkAudit cover the entire chain history?',
+      a: 'No. Coverage is the continuous forward-indexed range plus any verified historical islands. Unindexed gaps are not filled in the product views. Do not treat the dashboard as full-chain historical coverage.',
+    },
+    {
+      q: 'Does a treasury approval mean funds were paid?',
+      a: 'No. AssetSpendApproved and SpendApproved are approvals (authorization). Payment/disbursement is only shown when Awarded or Paid evidence is indexed for that spend.',
     },
     {
       q: 'Can we self-host?',
